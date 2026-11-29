@@ -21,7 +21,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
-import pandas as pd
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
@@ -29,6 +28,7 @@ from langgraph.types import interrupt
 from .erp import MockERP
 from .fixer import FIXABLE_FIELDS, apply_fixes, llm_fixes, memory_fixes, rule_fixes
 from .mapping import llm_map, missing_required, rule_based_map
+from .reader import read_table
 from .schema import ALLOWED_UNITS, BomLine, Fix, Issue
 from .store import LEARNABLE_FIELDS, AgentStore
 from .validation import coerce_row, description_warnings, validate
@@ -86,9 +86,7 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
     def load(state: ImportState, config: RunnableConfig) -> ImportState:
         path = state["file_path"]
         sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        df = pd.read_excel(path, dtype=object).dropna(how="all")
-        headers = [str(c) for c in df.columns]
-        rows = df.where(pd.notna(df), None).to_dict(orient="records")
+        headers, rows = read_table(path)
         store.audit(_import_id(config), "started", file=Path(path).name, file_sha256=sha, rows=len(rows))
         return {"headers": headers, "raw_rows": rows, "fix_round": 0, "file_sha256": sha,
                 "log": [f"loaded {len(rows)} rows, columns: {headers}"]}

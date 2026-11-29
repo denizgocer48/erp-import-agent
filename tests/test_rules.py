@@ -40,3 +40,14 @@ def test_cycle_against_existing_erp_structure(erp):
     erp.upsert_bom_lines([{"parent_code": "KL-2000", "component_code": "SG-5000", "quantity": 1, "unit": "AD"}])
     lines = [BomLine(row=2, parent_code="SG-5000", component_code="KL-2000", quantity=1, unit="AD")]
     assert (2, "CYCLE") in codes(validate(lines, erp))
+
+
+def test_turkish_windows_csv_is_read_like_excel(erp, tmp_path):
+    from erp_agent import build_graph
+
+    path = tmp_path / "export.csv"
+    path.write_bytes("Ana Ürün;Bileşen;Miktar;Ölçü Birimi\nKL-2000;MT-1003;2,5;mt\n".encode("cp1254"))
+    out = build_graph(erp, None, tmp_path).invoke({"file_path": str(path), "auto_approve": True},
+                                                  {"configurable": {"thread_id": "csv"}})
+    assert out["result"]["rows_written"] == 1
+    assert erp.bom_lines("KL-2000")[0]["quantity"] == 2.5

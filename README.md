@@ -1,6 +1,6 @@
 # ERP Import Agent
 
-An AI agent that takes a messy bill-of-materials (BOM) spreadsheet and gets it safely into an ERP — and gets better at it with every import a human approves.
+An AI agent that takes a messy bill-of-materials (BOM) spreadsheet (Excel, or CSV as ERPs export it) and gets it safely into an ERP — and gets better at it with every import a human approves.
 
 In manufacturing, product trees are often prepared in Excel and then keyed or pasted into the ERP by hand. Column names differ from file to file, material codes have typos or come from an old system, quantities are typed in the wrong unit, and duplicate or circular lines slip through. This project automates that path end to end while keeping a human in control of what gets written.
 

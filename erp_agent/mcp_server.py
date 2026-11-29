@@ -12,6 +12,7 @@ from mcp.server.mcpserver import MCPServer
 
 from .erp import MockERP
 from .mapping import missing_required, rule_based_map
+from .reader import read_table
 from .schema import BomLine
 from .validation import coerce_row, validate
 
@@ -45,14 +46,11 @@ def where_used(code: str) -> list[str]:
 
 @mcp.tool()
 def check_bom_file(path: str) -> dict:
-    """Validate a BOM spreadsheet against the ERP without writing anything."""
-    import pandas as pd
-
-    df = pd.read_excel(path, dtype=object).dropna(how="all")
-    mapping = rule_based_map([str(c) for c in df.columns])
+    """Validate a BOM spreadsheet (.xlsx or .csv) against the ERP without writing anything."""
+    headers, rows = read_table(path)
+    mapping = rule_based_map(headers)
     if missing := missing_required(mapping):
         return {"ok": False, "missing_columns": missing}
-    rows = df.where(pd.notna(df), None).to_dict(orient="records")
     lines = [coerce_row(i + 2, r, mapping) for i, r in enumerate(rows)]
     issues = validate(lines, erp)
     return {"ok": not issues, "rows": len(lines), "issues": [i.model_dump() for i in issues]}
