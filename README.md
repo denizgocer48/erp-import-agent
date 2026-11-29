@@ -6,18 +6,26 @@ In manufacturing, product trees are often prepared in Excel and then keyed or pa
 
 ## What it does
 
+```mermaid
+flowchart TD
+    __start__([start]) --> load
+    load[load spreadsheet] --> map_columns[map columns<br/>rules, memory, LLM]
+    map_columns -->|required column missing| fail
+    map_columns -->|ok| validate[validate<br/>deterministic rules]
+    validate -->|issues, rounds left| fix[fix<br/>memory, rules, LLM agent]
+    fix --> validate
+    validate -->|clean or out of rounds| summarize[summarize<br/>ERP impact, warnings]
+    summarize --> review{{human review}}
+    review -->|approved| commit[commit<br/>write, learn, audit]
+    review -->|declined or not authorised| reject
+    review -->|corrections| human_fix[apply corrections]
+    human_fix --> validate
+    commit --> __end__([end])
+    fail --> __end__
+    reject --> __end__
 ```
-Excel ─► load ─► map columns ─► validate ──(issues)──► fix ──┐   memory → rules → LLM agent
-              (rules → memory → LLM)  ▲                      │
-                     │                └──────────────────────┘   (up to N rounds)
-                     │                │
-                     ▼          summarize: ready / blocked / ERP impact / duplicate-file check
-                   fail               ▼
-                               human review ──► commit ──► learn + audit + CSV + JSON report
-                                 │   │  └────► reject
-                                 │   └ corrections ──► human_fix ──► validate (again)
-                                 └ not an authorised approver ──► reject
-```
+
+The diagram is checked against the real graph in the tests, so it cannot drift from the code.
 
 1. **Map columns.** Known headers (English and Turkish: *Ana Ürün, Bileşen, Miktar, Birim…*) are matched by rules, then by header mappings learned from earlier approved imports. Only what is still missing goes to the LLM, which returns a typed mapping; mappings to headers that don't exist are discarded.
 2. **Validate.** Deterministic checks against the ERP: missing fields, unknown material codes, non-positive quantities, unknown units, unit mismatch with the material's base unit, duplicate lines, self-reference and **cycles across the existing ERP structure**.
@@ -130,7 +138,7 @@ fixes_memory                   0           2
 pytest -q
 ```
 
-The agent loop is tested with a scripted fake model: tool calls, feeding tool results back, rejecting a hallucinated material code, refusing an LLM change to a row without issues, LLM column mapping with a bogus header and token accounting. Further tests cover the review pause/reject path, human corrections being re-validated and then learned and reused, rule fixes not being memorised, unauthorised reviewers, excluding rows, change preview and duplicate-file detection, where-used and BOM explosion, a pending review surviving a restart, and the API flow with 403 and audit trail. CI runs the tests, the evaluation and the Docker build on every push.
+The README diagram is checked against the real graph, CSV parsing (cp1254, semicolons, decimal comma) is tested end to end, and the agent loop is tested with a scripted fake model: tool calls, feeding tool results back, rejecting a hallucinated material code, refusing an LLM change to a row without issues, flagging a valid-but-wrong LLM code by its description, LLM column mapping with a bogus header and token accounting. Further tests cover the review pause/reject path, human corrections being re-validated and then learned and reused, rule fixes not being memorised, unauthorised reviewers, excluding rows, change preview and duplicate-file detection, where-used and BOM explosion, a pending review surviving a restart, and the API flow with 403 and audit trail. CI runs lint (ruff), the tests, the evaluation and the Docker build on every push.
 
 ## Project layout
 
