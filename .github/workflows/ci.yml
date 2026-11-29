@@ -12,6 +12,8 @@ jobs:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Lint
+        run: pip install ruff && ruff check .
       - run: pytest -q
       - name: Evaluate (labelled data, rules + memory; fails on any unsafe write)
         run: python scripts/evaluate.py --assert-safe --json eval.json

@@ -13,7 +13,6 @@ from mcp.server.mcpserver import MCPServer
 from .erp import MockERP
 from .mapping import missing_required, rule_based_map
 from .reader import read_table
-from .schema import BomLine
 from .validation import coerce_row, validate
 
 mcp = MCPServer("erp-import")

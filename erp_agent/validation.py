@@ -91,7 +91,7 @@ def validate(lines: list[BomLine], erp: MockERP) -> list[Issue]:
 
     new_edges = [k for k in seen]
     if cycle := _find_cycle(erp.bom_edges() + new_edges):
-        rows = sorted({seen[e] for e in zip(cycle, cycle[1:]) if e in seen})
+        rows = sorted({seen[e] for e in zip(cycle, cycle[1:], strict=False) if e in seen})
         for r in rows:
             issues.append(Issue(row=r, field="component_code", code="CYCLE", message=" -> ".join(cycle)))
 

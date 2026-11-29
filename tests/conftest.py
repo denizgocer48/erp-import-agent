@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import make_sample  # noqa: E402
+
 from erp_agent import MockERP  # noqa: E402
 
 
