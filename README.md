@@ -36,7 +36,8 @@ The diagram is checked against the real graph in the tests, so it cannot drift f
    Every fix, whatever its source, is re-validated, so an invented code can never reach the ERP.
    A fix can still point at a code that exists but is the wrong part (the compressor instead of the remote control). Validation cannot see that, so for every automatically changed code the file's own description is compared with the ERP name of the new code; if they share no word, the reviewer gets a `CHECK` warning.
 4. **Human review.** The graph pauses with LangGraph `interrupt()` and shows what is ready, what was fixed (old → new, by which source and why), what is blocked, **what will change in the ERP** (new / updated with old→new values / unchanged), **which other products are affected** (where-used), whether the same file was already committed, and LLM token usage. The reviewer can approve, reject, leave rows out, or **correct values** — corrections go back through validation and the import is reviewed again.
-5. **Commit.** Ready lines are written in one transaction. Approved LLM and human corrections and LLM-found header mappings are stored as memory. An ERP import CSV, a JSON report and audit-log entries are written.
+5. **Commit.** Before writing, the current state of every line it will touch is saved. Ready lines are written in one transaction. Approved LLM and human corrections and LLM-found header mappings are stored as memory. An ERP import CSV, a JSON report and audit-log entries are written.
+6. **Rollback.** A committed import can be undone: new lines are removed, updated lines get their old values back, and the corrections it taught the memory are forgotten. It is all or nothing and refuses (changing nothing) if any of those lines were modified after the import, so newer data is never overwritten.
 
 ## Design decisions
 
@@ -46,6 +47,7 @@ The diagram is checked against the real graph in the tests, so it cannot drift f
 - **Model routing.** Column mapping is a short classification task and goes to a fast model (`ERP_AGENT_FAST_MODEL`, default `claude-haiku-5-5`); the multi-step repair agent uses the stronger one (`ERP_AGENT_MODEL`, default `claude-sonnet-5-5`). Token usage per task is recorded in the review and report.
 - **Human-in-the-loop with durable checkpoints.** State is checkpointed in SQLite, so an import can wait for approval and survive a restart.
 - **Authorisation and audit.** With `ERP_APPROVERS` set, only listed reviewers may approve or correct; other attempts are refused (the API returns 403 and the import stays open) and logged. Every start, review, correction, rejection and commit is in an append-only audit log.
+- **Every write is reversible.** Approval is a human judgement and mistakes are noticed later; rollback needs the same authorisation as approval and is audited.
 - **Bounded autonomy.** The fix loop has a round limit and the tool loop a step limit; tool errors are returned to the model instead of crashing the import.
 
 ## Run it
@@ -54,6 +56,7 @@ The diagram is checked against the real graph in the tests, so it cannot drift f
 pip install -r requirements.txt
 python scripts/make_sample.py                     # creates data/sample_bom.xlsx
 python -m erp_agent.cli data/sample_bom.xlsx      # interactive review
+python -m erp_agent.cli --rollback <import_id>    # undo a committed import
 export ANTHROPIC_API_KEY=...                      # optional: enables the LLM steps
 ```
 
@@ -93,6 +96,7 @@ curl -X POST localhost:8000/imports/<id>/decision -H 'content-type: application/
 curl -X POST localhost:8000/imports/<id>/decision -H 'content-type: application/json' \
      -d '{"approved": true, "by": "ayse", "exclude_rows": [7]}'
 curl localhost:8000/imports/<id>/audit                              # audit trail
+curl -X POST localhost:8000/imports/<id>/rollback -H 'content-type: application/json' -d '{"by": "ayse"}'
 curl localhost:8000/memory/corrections                              # what the agent has learned
 curl localhost:8000/bom/KL-2000/explode                             # multi-level BOM with cumulative qty
 curl localhost:8000/where-used/MT-1003                              # impact analysis
@@ -138,7 +142,7 @@ fixes_memory                   0           2
 pytest -q
 ```
 
-The README diagram is checked against the real graph, CSV parsing (cp1254, semicolons, decimal comma) is tested end to end, and the agent loop is tested with a scripted fake model: tool calls, feeding tool results back, rejecting a hallucinated material code, refusing an LLM change to a row without issues, flagging a valid-but-wrong LLM code by its description, LLM column mapping with a bogus header and token accounting. Further tests cover the review pause/reject path, human corrections being re-validated and then learned and reused, rule fixes not being memorised, unauthorised reviewers, excluding rows, change preview and duplicate-file detection, where-used and BOM explosion, a pending review surviving a restart, and the API flow with 403 and audit trail. CI runs lint (ruff), the tests, the evaluation and the Docker build on every push.
+The README diagram is checked against the real graph, CSV parsing (cp1254, semicolons, decimal comma) is tested end to end, and the agent loop is tested with a scripted fake model: tool calls, feeding tool results back, rejecting a hallucinated material code, refusing an LLM change to a row without issues, flagging a valid-but-wrong LLM code by its description, LLM column mapping with a bogus header and token accounting. Further tests cover the review pause/reject path, human corrections being re-validated and then learned and reused, rule fixes not being memorised, unauthorised reviewers, excluding rows, change preview and duplicate-file detection, where-used and BOM explosion, a pending review surviving a restart, rollback (restore, refuse on newer changes, forget learned corrections, authorisation), and the API flow with 403 and audit trail. CI runs lint (ruff), the tests, the evaluation and the Docker build on every push.
 
 ## Project layout
 
@@ -148,7 +152,8 @@ erp_agent/
   mapping.py      rule-based + LLM column mapping
   validation.py   deterministic checks incl. cycle detection
   fixer.py        memory fixes, rule fixes, tool-calling repair agent
-  store.py        learned memory, audit log, durable checkpoints
+  store.py        learned memory, audit log, durable checkpoints, commit snapshots
+  rollback.py     undo a committed import
   llm.py          model routing and token accounting
   erp.py          SQLite stand-in for the ERP (incl. explosion, where-used, change preview)
   api.py          FastAPI service

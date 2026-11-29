@@ -18,6 +18,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from . import MockERP, build_graph, get_llm
+from .rollback import RollbackError, rollback_import
 from .store import AgentStore
 
 
@@ -95,6 +96,20 @@ def decide(import_id: str, decision: Decision) -> dict:
         raise HTTPException(403, f"'{decision.by}' is not an authorised approver")
     state = graph.invoke(Command(resume=decision.model_dump()), _cfg(import_id))
     return _respond(import_id, state)
+
+
+class Actor(BaseModel):
+    by: str = "api"
+
+
+@app.post("/imports/{import_id}/rollback")
+def rollback(import_id: str, actor: Actor) -> dict:
+    """Undo a committed import: new lines removed, updated lines restored, its learned corrections forgotten.
+    Refuses with 409 (and changes nothing) if any of its lines were modified after the import."""
+    try:
+        return rollback_import(erp, store, import_id, actor.by, approvers)
+    except RollbackError as e:
+        raise HTTPException(e.status, {"message": e.message, "conflicts": e.conflicts}) from e
 
 
 @app.get("/imports/{import_id}/audit")

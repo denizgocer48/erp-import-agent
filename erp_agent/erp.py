@@ -138,3 +138,41 @@ class MockERP:
                 [{"position": None} | ln for ln in lines],
             )
         return len(lines)
+
+    def snapshot(self, lines: list[dict]) -> list[dict]:
+        """How each (parent, component) that `lines` will write looks right now: None if it does not exist."""
+        out = []
+        for ln in lines:
+            row = self.conn.execute("SELECT quantity, unit, position FROM bom WHERE parent_code = ? AND component_code = ?",
+                                    (ln["parent_code"], ln["component_code"])).fetchone()
+            out.append({"parent_code": ln["parent_code"], "component_code": ln["component_code"],
+                        "before": dict(row) if row else None,
+                        "written": {k: ln.get(k) for k in ("quantity", "unit", "position")}})
+        return out
+
+    def restore(self, snapshot: list[dict]) -> dict:
+        """Undo a write recorded by `snapshot`, all or nothing.
+
+        A line is only restored if it still holds exactly what the import wrote. If anyone changed it
+        since, nothing is touched and the conflicting lines are returned, so newer data is never overwritten.
+        """
+        conflicts = []
+        for s in snapshot:
+            row = self.conn.execute("SELECT quantity, unit, position FROM bom WHERE parent_code = ? AND component_code = ?",
+                                    (s["parent_code"], s["component_code"])).fetchone()
+            if row is None or dict(row) != s["written"]:
+                conflicts.append({"parent_code": s["parent_code"], "component_code": s["component_code"],
+                                  "expected": s["written"], "found": dict(row) if row else None})
+        if conflicts:
+            return {"restored": 0, "conflicts": conflicts}
+        with self.conn:
+            for s in snapshot:
+                key = (s["parent_code"], s["component_code"])
+                if s["before"] is None:
+                    self.conn.execute("DELETE FROM bom WHERE parent_code = ? AND component_code = ?", key)
+                else:
+                    b = s["before"]
+                    self.conn.execute("UPDATE bom SET quantity = ?, unit = ?, position = ?"
+                                      " WHERE parent_code = ? AND component_code = ?",
+                                      (b["quantity"], b["unit"], b["position"], *key))
+        return {"restored": len(snapshot), "conflicts": []}

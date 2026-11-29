@@ -4,6 +4,8 @@
   mistake shows up it is fixed without asking the LLM, and the fix still goes through validation.
 * **audit log** - an append-only record of who started, reviewed, approved and committed what.
 * **checkpoints** - LangGraph state, so an import waiting for review survives a restart.
+* **commit snapshots** - what each import changed in the ERP and what it taught the memory, so a
+  committed import can be rolled back.
 """
 
 from __future__ import annotations
@@ -40,6 +42,10 @@ class AgentStore:
                 "CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT,"
                 " import_id TEXT, event TEXT, actor TEXT, details TEXT)"
             )
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS commits (import_id TEXT PRIMARY KEY, ts TEXT, snapshot TEXT,"
+                " learned TEXT, rolled_back_at TEXT, rolled_back_by TEXT)"
+            )
 
     # --- checkpoints -----------------------------------------------------
     def checkpointer(self):
@@ -55,9 +61,10 @@ class AgentStore:
         return saver
 
     # --- learned corrections ---------------------------------------------
-    def learn_correction(self, field: str, wrong: str, right: str, source: str) -> None:
+    def learn_correction(self, field: str, wrong: str, right: str, source: str) -> bool:
+        """Remember an approved correction; returns whether anything was stored."""
         if field not in LEARNABLE_FIELDS or not wrong or not right or wrong == right:
-            return
+            return False
         with self._lock, self.conn:
             self.conn.execute(
                 "INSERT INTO learned_corrections VALUES (?, ?, ?, ?, 1, ?)"
@@ -67,6 +74,16 @@ class AgentStore:
                 "  last_confirmed = excluded.last_confirmed",
                 (field, wrong, right, source, _now()),
             )
+        return True
+
+    def forget_correction(self, field: str, wrong: str, right: str) -> None:
+        """Undo one confirmation of a correction (used by rollback). Confirmed by other imports too: count
+        goes down. Only confirmed by this one: removed. Since changed to a different answer: left alone."""
+        with self._lock, self.conn:
+            self.conn.execute(
+                "UPDATE learned_corrections SET times_confirmed = times_confirmed - 1"
+                " WHERE field = ? AND wrong_value = ? AND right_value = ?", (field, wrong, right))
+            self.conn.execute("DELETE FROM learned_corrections WHERE times_confirmed <= 0")
 
     def recall_correction(self, field: str, wrong: str) -> dict | None:
         row = self.conn.execute(
@@ -102,6 +119,24 @@ class AgentStore:
             if row and row[0] not in already and row[0] not in out:
                 out[row[0]] = h
         return out
+
+    # --- commit snapshots ------------------------------------------------
+    def save_commit(self, import_id: str, snapshot: list[dict], learned: list[dict]) -> None:
+        with self._lock, self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO commits VALUES (?, ?, ?, ?, NULL, NULL)",
+                              (import_id, _now(), json.dumps(snapshot, ensure_ascii=False),
+                               json.dumps(learned, ensure_ascii=False)))
+
+    def get_commit(self, import_id: str) -> dict | None:
+        row = self.conn.execute("SELECT * FROM commits WHERE import_id = ?", (import_id,)).fetchone()
+        if not row:
+            return None
+        return dict(row) | {"snapshot": json.loads(row["snapshot"]), "learned": json.loads(row["learned"])}
+
+    def mark_rolled_back(self, import_id: str, by: str) -> None:
+        with self._lock, self.conn:
+            self.conn.execute("UPDATE commits SET rolled_back_at = ?, rolled_back_by = ? WHERE import_id = ?",
+                              (_now(), by, import_id))
 
     # --- audit -----------------------------------------------------------
     def audit(self, import_id: str, event: str, actor: str = "agent", **details) -> None:

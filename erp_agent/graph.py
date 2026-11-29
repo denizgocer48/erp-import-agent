@@ -241,21 +241,25 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
         bad_rows = {i["row"] for i in state["issues"]}
         ready = _ready_lines(state, set(d["exclude_rows"]))
         changes = erp.preview_changes(ready)
-        written = erp.upsert_bom_lines([{k: ln[k] for k in WRITE_FIELDS} for ln in ready])
+        to_write = [{k: ln[k] for k in WRITE_FIELDS} for ln in ready]
+        snapshot = erp.snapshot(to_write)  # taken before writing, so the import can be rolled back
+        written = erp.upsert_bom_lines(to_write)
 
         # Learn only from what a human approved and what actually landed in the ERP. Rule fixes are not
         # stored (rules re-derive them, and e.g. "G -> KG" is only right together with a quantity conversion);
         # a unit is only learned when the old spelling was not a valid unit at all.
         written_rows = {ln["row"] for ln in ready}
-        learned = 0
+        learned: list[dict] = []
         for f in state.get("applied_fixes", []):
             if f["source"] not in LEARN_FROM or f["row"] not in written_rows or f.get("old_value") in (None, ""):
                 continue
             if f["field"] == "unit" and f["old_value"] in ALLOWED_UNITS:
                 continue
             if f["field"] in LEARNABLE_FIELDS:
-                store.learn_correction(f["field"], str(f["old_value"]), f["new_value"].strip().upper(), f["source"])
-                learned += 1
+                item = {"field": f["field"], "wrong": str(f["old_value"]), "right": f["new_value"].strip().upper()}
+                if store.learn_correction(item["field"], item["wrong"], item["right"], f["source"]):
+                    learned.append(item)
+        store.save_commit(import_id, snapshot, learned)
         for field, src in state.get("column_map_sources", {}).items():
             if src == "llm":
                 store.learn_header(state["column_map"][field], field)
@@ -271,7 +275,7 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
                   "rows_excluded": sorted(d["exclude_rows"]), "approved_by": d["by"],
                   "changes": {"new": len(changes["new"]), "updated": len(changes["updated"]),
                               "unchanged": changes["unchanged"], "impacted_parents": changes["impacted_parents"]},
-                  "learned_corrections": learned, "export_csv": str(csv_path)}
+                  "learned_corrections": len(learned), "export_csv": str(csv_path)}
         report_path = output_dir / f"report_{stamp}_{import_id[:8]}.json"
         report_path.write_text(json.dumps({
             "import_id": import_id, "file_sha256": state["file_sha256"], "result": result, "decision": d,
@@ -284,7 +288,7 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
         result["report"] = str(report_path)
         store.audit(import_id, "committed", actor=d["by"], file_sha256=state["file_sha256"], rows_written=written,
                     rows_skipped=sorted(bad_rows), rows_excluded=d["exclude_rows"], report=str(report_path))
-        return {"result": result, "log": [f"committed {written} line(s), learned {learned} correction(s)"]}
+        return {"result": result, "log": [f"committed {written} line(s), learned {len(learned)} correction(s)"]}
 
     def reject(state: ImportState, config: RunnableConfig) -> ImportState:
         d = state["decision"]

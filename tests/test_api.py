@@ -35,4 +35,9 @@ def test_upload_review_approve(monkeypatch, tmp_path, sample_file):
     assert events == ["started", "review_requested", "unauthorized_decision", "committed"]
     assert client.get("/where-used/mt-1003").json() == ["KL-2000"]
 
+    assert client.post(f"/imports/{import_id}/rollback", json={"by": "intruder"}).status_code == 403
+    r = client.post(f"/imports/{import_id}/rollback", json={"by": "ayse"})
+    assert r.json()["status"] == "rolled_back" and client.get("/bom/kl-2000").json() == []
+    assert client.post(f"/imports/{import_id}/rollback", json={"by": "ayse"}).status_code == 409
+
     assert client.post("/imports/unknown/decision", json={"approved": True}).status_code == 404

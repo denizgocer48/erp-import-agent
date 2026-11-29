@@ -1,4 +1,5 @@
 """Command line: python -m erp_agent.cli data/sample_bom.xlsx [--auto-approve] [--db erp.db] [--state agent_state.db]
+               python -m erp_agent.cli --rollback <import_id>
 
 At the review prompt:  y = write ready rows,  n = reject,
                        x 4,7 = write but leave rows 4 and 7 out,
@@ -16,6 +17,7 @@ from langgraph.types import Command
 
 from . import MockERP, build_graph, get_llm
 from .llm import model_for
+from .rollback import RollbackError, rollback_import
 from .store import AgentStore
 
 
@@ -58,13 +60,25 @@ def ask(user: str) -> dict:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Import a BOM spreadsheet into the ERP with an AI agent.")
-    p.add_argument("file")
+    p.add_argument("file", nargs="?")
+    p.add_argument("--rollback", metavar="IMPORT_ID", help="undo a committed import instead of importing")
     p.add_argument("--db", default="erp.db", help="SQLite file used as the ERP stand-in")
     p.add_argument("--state", default="agent_state.db", help="learned memory, audit log and checkpoints")
     p.add_argument("--out", default="output")
     p.add_argument("--auto-approve", action="store_true")
     p.add_argument("--max-fix-rounds", type=int, default=2)
     args = p.parse_args()
+    user = getpass.getuser()
+
+    if args.rollback:
+        try:
+            out = rollback_import(MockERP(args.db), AgentStore(args.state), args.rollback, user)
+        except RollbackError as e:
+            out = {"status": "refused", "reason": e.message, "conflicts": e.conflicts}
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return
+    if not args.file:
+        p.error("a spreadsheet file is required (or use --rollback)")
 
     llm = get_llm("repair")
     if llm:
@@ -73,7 +87,6 @@ def main() -> None:
         print("LLM: off (rules only; set ANTHROPIC_API_KEY to enable)")
     graph = build_graph(MockERP(args.db), llm, args.out, mapping_llm=get_llm("mapping"), store=AgentStore(args.state))
     cfg = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    user = getpass.getuser()
 
     state = graph.invoke({"file_path": args.file, "auto_approve": args.auto_approve,
                           "max_fix_rounds": args.max_fix_rounds}, cfg)
@@ -82,6 +95,8 @@ def main() -> None:
         state = graph.invoke(Command(resume=ask(user)), cfg)
 
     print("\n" + json.dumps(state["result"], ensure_ascii=False, indent=2))
+    if state["result"]["status"] == "committed":
+        print(f"\nTo undo: python -m erp_agent.cli --rollback {cfg['configurable']['thread_id']}")
 
 
 if __name__ == "__main__":
