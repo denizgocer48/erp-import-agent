@@ -26,6 +26,7 @@ Excel ─► load ─► map columns ─► validate ──(issues)──► fix
    - **Rules:** certain fixes (`MT1003 → MT-1003` when there is one clear match, `850 g → 0.85 KG`).
    - **LLM tool agent:** for the rest it can `search_materials` and `get_material` and must return fixes through a typed `submit_fixes` tool. It may only touch rows that have an open issue; anything else is refused and shown to the reviewer.
    Every fix, whatever its source, is re-validated, so an invented code can never reach the ERP.
+   A fix can still point at a code that exists but is the wrong part (the compressor instead of the remote control). Validation cannot see that, so for every automatically changed code the file's own description is compared with the ERP name of the new code; if they share no word, the reviewer gets a `CHECK` warning.
 4. **Human review.** The graph pauses with LangGraph `interrupt()` and shows what is ready, what was fixed (old → new, by which source and why), what is blocked, **what will change in the ERP** (new / updated with old→new values / unchanged), **which other products are affected** (where-used), whether the same file was already committed, and LLM token usage. The reviewer can approve, reject, leave rows out, or **correct values** — corrections go back through validation and the import is reviewed again.
 5. **Commit.** Ready lines are written in one transaction. Approved LLM and human corrections and LLM-found header mappings are stored as memory. An ERP import CSV, a JSON report and audit-log entries are written.
 

@@ -31,7 +31,7 @@ from .fixer import FIXABLE_FIELDS, apply_fixes, llm_fixes, memory_fixes, rule_fi
 from .mapping import llm_map, missing_required, rule_based_map
 from .schema import ALLOWED_UNITS, BomLine, Fix, Issue
 from .store import LEARNABLE_FIELDS, AgentStore
-from .validation import coerce_row, validate
+from .validation import coerce_row, description_warnings, validate
 
 WRITE_FIELDS = ("parent_code", "component_code", "quantity", "unit", "position")
 LEARN_FROM = {"llm", "human", "memory"}
@@ -181,6 +181,9 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
     def summarize(state: ImportState, config: RunnableConfig) -> ImportState:
         bad_rows = sorted({i["row"] for i in state["issues"]})
         ready = _ready_lines(state)
+        auto_changed = {f["row"] for f in state.get("applied_fixes", [])
+                        if f["field"] == "component_code" and f["source"] != "human"}
+        warnings = description_warnings([BomLine(**ln) for ln in ready], auto_changed, erp)
         summary = {
             "import_id": _import_id(config),
             "file": state["file_path"],
@@ -188,6 +191,7 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
             "rows_ready": len(ready),
             "rows_blocked": bad_rows,
             "open_issues": state["issues"],
+            "warnings": warnings,
             "applied_fixes": state.get("applied_fixes", []),
             "rejected_fixes": state.get("rejected_fixes", []),
             "column_map": state["column_map"],
@@ -196,7 +200,8 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
             "previously_committed": store.committed_file(state["file_sha256"]),
             "llm_usage": state.get("llm_usage", []),
         }
-        store.audit(summary["import_id"], "review_requested", rows_ready=len(ready), rows_blocked=bad_rows)
+        store.audit(summary["import_id"], "review_requested", rows_ready=len(ready), rows_blocked=bad_rows,
+                    warnings=[w["row"] for w in warnings])
         return {"review_summary": summary, "log": ["review summary prepared"]}
 
     def review(state: ImportState) -> ImportState:
@@ -272,7 +277,8 @@ def build_graph(erp: MockERP, llm=None, output_dir: str | Path = "output", check
         report_path = output_dir / f"report_{stamp}_{import_id[:8]}.json"
         report_path.write_text(json.dumps({
             "import_id": import_id, "file_sha256": state["file_sha256"], "result": result, "decision": d,
-            "changes": changes, "issues": state["issues"], "fixes": state.get("applied_fixes", []),
+            "changes": changes, "issues": state["issues"],
+            "warnings": state["review_summary"].get("warnings", []), "fixes": state.get("applied_fixes", []),
             "rejected_fixes": state.get("rejected_fixes", []), "column_map": state["column_map"],
             "column_map_sources": state.get("column_map_sources", {}), "llm_usage": state.get("llm_usage", []),
             "log": state.get("log", []),

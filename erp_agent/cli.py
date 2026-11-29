@@ -31,6 +31,8 @@ def print_review(s: dict) -> None:
         print(f"  refused row {f['row']:>3} {f['field']} -> {f['new_value']}  ({f['why']})")
     for i in s["open_issues"]:
         print(f"  BLOCK  row {i['row']:>3} {i['field']}: {i['message']}")
+    for w in s.get("warnings", []):
+        print(f"  CHECK  row {w['row']:>3} {w['field']}: {w['message']}")
     c = s["changes"]
     print(f"\nERP impact: {len(c['new'])} new, {len(c['updated'])} updated, {c['unchanged']} unchanged")
     for u in c["updated"]:

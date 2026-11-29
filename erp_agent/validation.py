@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 
 from .erp import MockERP
@@ -95,6 +96,31 @@ def validate(lines: list[BomLine], erp: MockERP) -> list[Issue]:
             issues.append(Issue(row=r, field="component_code", code="CYCLE", message=" -> ".join(cycle)))
 
     return issues
+
+
+_TR = str.maketrans("ıİşŞğĞüÜöÖçÇ", "iissgguuoocc")
+
+
+def _words(text: str | None) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower().translate(_TR)) if len(w) >= 3}
+
+
+def description_warnings(lines: list[BomLine], changed_rows: set[int], erp: MockERP) -> list[dict]:
+    """Second opinion on automatically changed material codes.
+
+    A fix can point at a code that exists in the ERP and still be the wrong part (e.g. the compressor
+    instead of the remote control), and validation cannot see that. When the spreadsheet's own description
+    shares no word with the ERP name of the new code, the reviewer is warned. Warnings do not block.
+    """
+    out = []
+    for ln in lines:
+        if ln.row not in changed_rows or not ln.description or not ln.component_code:
+            continue
+        mat = erp.get_material(ln.component_code)
+        if mat and not (_words(ln.description) & _words(mat["name"])):
+            out.append({"row": ln.row, "field": "component_code", "code": "DESCRIPTION_MISMATCH",
+                        "message": f"file says '{ln.description}', {ln.component_code} is '{mat['name']}'"})
+    return out
 
 
 def coerce_row(row_no: int, raw: dict, column_map: dict[str, str]) -> BomLine:

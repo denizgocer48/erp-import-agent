@@ -116,3 +116,19 @@ def test_llm_usage_is_recorded_for_mapping(erp, tmp_path):
     calls = len(llm.calls)
     out2 = g.invoke({"file_path": str(path), "auto_approve": True}, cfg("b"))
     assert len(llm.calls) == calls and out2["column_map_sources"]["quantity"] == "memory"
+
+
+def test_valid_but_wrong_code_from_llm_is_flagged_for_review(erp, tmp_path):
+    path = tmp_path / "remote.xlsx"
+    pd.DataFrame({"Ana Ürün": ["KL-2000", "KL-2000"], "Bileşen": ["KUM-1", "KUM-2"], "Miktar": [1, 1],
+                  "Birim": ["AD", "AD"], "Açıklama": ["Kumanda", "Kumanda"]}).to_excel(path, index=False)
+    llm = FakeLLM(responses=[tool_call("submit_fixes", {"fixes": [
+        {"row": 2, "field": "component_code", "new_value": "MT-1009", "reason": "Kumanda"},
+        {"row": 3, "field": "component_code", "new_value": "MT-1001", "reason": "plausible but wrong part"},
+    ]})])
+    paused = build_graph(erp, llm=llm, output_dir=tmp_path).invoke(
+        {"file_path": str(path), "max_fix_rounds": 1}, cfg())
+    review = paused["__interrupt__"][0].value
+    # Both codes exist, so validation passes; only the description check catches the compressor.
+    assert review["rows_blocked"] == []
+    assert [w["row"] for w in review["warnings"]] == [3]
